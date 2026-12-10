@@ -21,7 +21,7 @@ public class AnalysisController {
 
     @PostMapping("/analyze")
     public AnalysisResponse  analyze(@RequestBody AnalysisRequest request) {
-        String response = claudeService.analyzeCode(request.getCode());
+        String response = claudeService.analyzeCode(request.getCode(), request.getType());
         return new AnalysisResponse(response);
     }
 }

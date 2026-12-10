@@ -1,5 +1,6 @@
 package com.claude.Engineering.Iintelligence.service;
 
+import com.claude.Engineering.Iintelligence.dto.AnalysisType;
 import com.claude.Engineering.Iintelligence.dto.ClaudeResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -28,15 +29,15 @@ public class ClaudeService {
         return "Claude service ready";
     }
 
-    public String analyzeCode(String code) {
-
+    public String analyzeCode(String code, AnalysisType type) {
+        String prompt = buildPrompt(code, type);
         Map<String, Object> requestBody = Map.of(
                 "model", "claude-sonnet-5-5",
                 "max_tokens", 300,
                 "messages", List.of(
                         Map.of(
                                 "role", "user",
-                                "content", code
+                                "content", prompt
                         )
                 )
         );
@@ -54,5 +55,59 @@ public class ClaudeService {
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse("No response received");
+    }
+
+    private String buildPrompt(String code, AnalysisType type) {
+
+        return switch (type) {
+
+            case SUMMARY -> """
+                You are a senior Java architect.
+
+                Provide:
+                1. Summary
+                2. Purpose
+                3. Key observations
+
+                Code:
+                %s
+                """.formatted(code);
+
+            case BUG_REVIEW -> """
+                You are a senior Java code reviewer.
+
+                Find:
+                1. Bugs
+                2. Null pointer risks
+                3. Logic issues
+
+                Code:
+                %s
+                """.formatted(code);
+
+            case SECURITY_REVIEW -> """
+                You are a senior application security architect.
+
+                Find:
+                1. Security vulnerabilities
+                2. Input validation issues
+                3. Authentication issues
+
+                Code:
+                %s
+                """.formatted(code);
+
+            case PERFORMANCE_REVIEW -> """
+                You are a senior performance engineer.
+
+                Find:
+                1. Performance bottlenecks
+                2. Memory issues
+                3. Optimization opportunities
+
+                Code:
+                %s
+                """.formatted(code);
+        };
     }
 }
