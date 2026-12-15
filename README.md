@@ -19,3 +19,43 @@ Reading:
 ✓ Using the Messages API
 ✓ Context Windows
 ✓ Messages API Reference
+
+Day 2 Status: COMPLETE
+
+Topics:
+✓ Prompt Engineering
+✓ Role Prompting
+✓ Task Prompting
+✓ Prompt Templates
+✓ Prompt-driven Behavior
+
+Implementation:
+✓ AnalysisType Enum
+✓ Dynamic Prompt Builder
+✓ Multiple Review Modes
+
+CCAR-F Concepts:
+✓ Prompt controls behavior
+✓ Architecture through prompts
+✓ Separation of model and task
+
+Day 3 Status: COMPLETE
+
+Topics:
+✓ Structured Outputs
+✓ JSON Prompting
+✓ DTO Parsing
+✓ Deserialization
+✓ Output Validation
+
+Implementation:
+✓ CodeReviewResult DTO
+✓ JSON-only Prompt
+✓ ObjectMapper Integration
+✓ Structured Response Endpoint
+
+CCAR-F Concepts:
+✓ Human-readable vs Machine-readable
+✓ Structured Outputs
+✓ Validation
+✓ Reliability

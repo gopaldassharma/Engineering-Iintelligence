@@ -1,7 +1,9 @@
 package com.claude.Engineering.Iintelligence.controller;
 import com.claude.Engineering.Iintelligence.dto.AnalysisRequest;
 import com.claude.Engineering.Iintelligence.dto.AnalysisResponse;
+import com.claude.Engineering.Iintelligence.dto.CodeReviewResult;
 import com.claude.Engineering.Iintelligence.service.ClaudeService;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,8 +22,8 @@ public class AnalysisController {
     }
 
     @PostMapping("/analyze")
-    public AnalysisResponse  analyze(@RequestBody AnalysisRequest request) {
-        String response = claudeService.analyzeCode(request.getCode(), request.getType());
-        return new AnalysisResponse(response);
+    public CodeReviewResult   analyze(@RequestBody AnalysisRequest request) throws JsonProcessingException {
+        CodeReviewResult response = claudeService.analyzeCode(request.getCode(), request.getType());
+        return response;
     }
 }

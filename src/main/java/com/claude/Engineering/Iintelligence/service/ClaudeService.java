@@ -2,6 +2,9 @@ package com.claude.Engineering.Iintelligence.service;
 
 import com.claude.Engineering.Iintelligence.dto.AnalysisType;
 import com.claude.Engineering.Iintelligence.dto.ClaudeResponse;
+import com.claude.Engineering.Iintelligence.dto.CodeReviewResult;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -15,25 +18,28 @@ public class ClaudeService {
 
     private final RestClient restClient;
 
+    private final ObjectMapper objectMapper;
+
     @Value("${anthropic.api.key}")
     private String apiKey;
 
     @Value("${anthropic.base-url}")
     private String baseUrl;
 
-    public ClaudeService(RestClient restClient) {
+    public ClaudeService(RestClient restClient, ObjectMapper objectMapper) {
         this.restClient = restClient;
+        this.objectMapper = objectMapper;
     }
 
     public String testConnection() {
         return "Claude service ready";
     }
 
-    public String analyzeCode(String code, AnalysisType type) {
+    public CodeReviewResult analyzeCode(String code, AnalysisType type) throws JsonProcessingException {
         String prompt = buildPrompt(code, type);
         Map<String, Object> requestBody = Map.of(
                 "model", "claude-sonnet-5-5",
-                "max_tokens", 300,
+                "max_tokens", 1000,
                 "messages", List.of(
                         Map.of(
                                 "role", "user",
@@ -49,12 +55,23 @@ public class ClaudeService {
                 .body(requestBody)
                 .retrieve()
                 .body(ClaudeResponse.class);
-        return claudeResponse.getContent()
+        String jsonResponse = claudeResponse.getContent()
                 .stream()
                 .map(ClaudeResponse.Content::getText)
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse("No response received");
+        try {
+            return objectMapper.readValue(
+                    jsonResponse,
+                    CodeReviewResult.class
+            );
+        } catch (Exception e) {
+            throw new RuntimeException(
+                    "Failed to parse Claude JSON: " + jsonResponse,
+                    e
+            );
+        }
     }
 
     private String buildPrompt(String code, AnalysisType type) {
@@ -63,13 +80,23 @@ public class ClaudeService {
 
             case SUMMARY -> """
                 You are a senior Java architect.
-
-                Provide:
-                1. Summary
-                2. Purpose
-                3. Key observations
-
-                Code:
+        
+                Return ONLY valid JSON.
+        
+                Format:
+        
+                {
+                  "riskLevel":"LOW|MEDIUM|HIGH",
+                  "issues":[
+                    "issue1"
+                  ],
+                  "recommendations":[
+                    "recommendation1"
+                  ]
+                }
+        
+                Analyze:
+        
                 %s
                 """.formatted(code);
 
