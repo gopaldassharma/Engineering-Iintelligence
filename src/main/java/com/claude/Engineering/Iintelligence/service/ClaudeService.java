@@ -3,6 +3,7 @@ package com.claude.Engineering.Iintelligence.service;
 import com.claude.Engineering.Iintelligence.dto.AnalysisType;
 import com.claude.Engineering.Iintelligence.dto.ClaudeResponse;
 import com.claude.Engineering.Iintelligence.dto.CodeReviewResult;
+import com.claude.Engineering.Iintelligence.dto.ConversationContext;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,11 +36,11 @@ public class ClaudeService {
         return "Claude service ready";
     }
 
-    public CodeReviewResult analyzeCode(String code, AnalysisType type) throws JsonProcessingException {
-        String prompt = buildPrompt(code, type);
+    public CodeReviewResult analyzeCode(String code, AnalysisType type,  ConversationContext context) throws JsonProcessingException {
+        String prompt = buildPrompt(code, type, context);
         Map<String, Object> requestBody = Map.of(
                 "model", "claude-sonnet-5-5",
-                "max_tokens", 1000,
+                "max_tokens", 2000,
                 "messages", List.of(
                         Map.of(
                                 "role", "user",
@@ -74,43 +75,38 @@ public class ClaudeService {
         }
     }
 
-    private String buildPrompt(String code, AnalysisType type) {
+    private String buildPrompt(String code, AnalysisType type, ConversationContext context) {
+
+        String findings = previousFindings(context);
 
         return switch (type) {
 
             case SUMMARY -> """
                 You are a senior Java architect.
-        
-                Return ONLY valid JSON.
-        
-                Format:
-        
-                {
-                  "riskLevel":"LOW|MEDIUM|HIGH",
-                  "issues":[
-                    "issue1"
-                  ],
-                  "recommendations":[
-                    "recommendation1"
-                  ]
-                }
-        
-                Analyze:
-        
+                Previous Findings: 
                 %s
-                """.formatted(code);
+                %s
+                
+                Analyze:
+                
+                %s
+                """.formatted(findings, outputFormat(), code);
 
             case BUG_REVIEW -> """
                 You are a senior Java code reviewer.
-
+            
                 Find:
                 1. Bugs
                 2. Null pointer risks
                 3. Logic issues
-
+                
+                Previous Findings: 
+                %s
+                %s
+            
                 Code:
                 %s
-                """.formatted(code);
+                """.formatted(findings, outputFormat(), code);
 
             case SECURITY_REVIEW -> """
                 You are a senior application security architect.
@@ -119,10 +115,13 @@ public class ClaudeService {
                 1. Security vulnerabilities
                 2. Input validation issues
                 3. Authentication issues
-
+                Previous Findings: 
+                %s
+                %s
+                
                 Code:
                 %s
-                """.formatted(code);
+                """.formatted(findings, outputFormat(), code);
 
             case PERFORMANCE_REVIEW -> """
                 You are a senior performance engineer.
@@ -131,10 +130,43 @@ public class ClaudeService {
                 1. Performance bottlenecks
                 2. Memory issues
                 3. Optimization opportunities
-
+                
+                Previous Findings: 
+                %s
+                %s
                 Code:
                 %s
-                """.formatted(code);
+                """.formatted(findings, outputFormat(), code);
         };
+    }
+    private String outputFormat() {
+        return """
+    Return ONLY valid JSON.
+
+    {
+      "riskLevel":"LOW|MEDIUM|HIGH",
+      "issues":[
+        "issue1"
+      ],
+      "recommendations":[
+        "recommendation1"
+      ]
+    }
+    """;
+    }
+
+    private String previousFindings(
+            ConversationContext context) {
+
+        if (context == null ||
+                context.getPreviousFindings() == null ||
+                context.getPreviousFindings().isEmpty()) {
+            return "No previous findings.";
+        }
+
+        return String.join(
+                "\n",
+                context.getPreviousFindings()
+        );
     }
 }

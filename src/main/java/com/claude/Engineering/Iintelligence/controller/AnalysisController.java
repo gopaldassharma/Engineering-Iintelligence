@@ -23,7 +23,7 @@ public class AnalysisController {
 
     @PostMapping("/analyze")
     public CodeReviewResult   analyze(@RequestBody AnalysisRequest request) throws JsonProcessingException {
-        CodeReviewResult response = claudeService.analyzeCode(request.getCode(), request.getType());
+        CodeReviewResult response = claudeService.analyzeCode(request.getCode(), request.getType(), request.getContext());
         return response;
     }
 }

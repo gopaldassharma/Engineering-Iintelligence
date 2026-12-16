@@ -6,4 +6,5 @@ import lombok.Data;
 public class AnalysisRequest {
     private String code;
     private AnalysisType type;
+    private ConversationContext context;
 }
