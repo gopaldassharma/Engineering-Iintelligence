@@ -27,6 +27,27 @@ public class ClaudeService {
     @Value("${anthropic.base-url}")
     private String baseUrl;
 
+    private static final String JSON_SCHEMA = """
+        Return ONLY valid JSON.
+        
+        {
+          "riskLevel":"LOW|MEDIUM|HIGH",
+          "issues":["issue1"],
+          "recommendations":["recommendation1"]
+        }
+        """;
+    private static final String ARCHITECT_ROLE =
+            "You are a senior Java architect.";
+
+    private static final String BUG_REVIEWER_ROLE =
+            "You are a senior Java code reviewer.";
+
+    private static final String SECURITY_REVIEWER_ROLE =
+            "You are a senior application security architect.";
+
+    private static final String PERFORMANCE_REVIEWER_ROLE =
+            "You are a senior performance engineer.";
+
     public ClaudeService(RestClient restClient, ObjectMapper objectMapper) {
         this.restClient = restClient;
         this.objectMapper = objectMapper;
@@ -75,85 +96,98 @@ public class ClaudeService {
         }
     }
 
+    private String buildBasePrompt(
+            String role,
+            String findings,
+            String task,
+            String code) {
+
+        return """
+            %s
+
+            %s
+
+            Previous Findings:
+
+            %s
+
+            Code:
+
+            %s
+            """
+                .formatted(
+                        role,
+                        task,
+                        findings,
+                        code
+                );
+    }
+
     private String buildPrompt(String code, AnalysisType type, ConversationContext context) {
 
         String findings = previousFindings(context);
 
         return switch (type) {
 
-            case SUMMARY -> """
-                You are a senior Java architect.
-                Previous Findings: 
-                %s
-                %s
+            case SUMMARY -> buildBasePrompt(
+                    ARCHITECT_ROLE,
+                    findings,
+                    """
+                    Analyze
                 
-                Analyze:
-                
-                %s
-                """.formatted(findings, outputFormat(), code);
+                    """ + outputFormat(),
+                    code
+            );
 
-            case BUG_REVIEW -> """
-                You are a senior Java code reviewer.
+            case BUG_REVIEW -> buildBasePrompt(
+                    BUG_REVIEWER_ROLE,
+                    findings,
+                    """
+                    Find:
+                    1. Bugs
+                    2. Null pointer risks
+                    3. Logic issues
             
-                Find:
-                1. Bugs
-                2. Null pointer risks
-                3. Logic issues
-                
-                Previous Findings: 
-                %s
-                %s
-            
-                Code:
-                %s
-                """.formatted(findings, outputFormat(), code);
+                    """ + outputFormat(),
+                    code
+            );
 
-            case SECURITY_REVIEW -> """
-                You are a senior application security architect.
+            case SECURITY_REVIEW -> buildBasePrompt(
+                    SECURITY_REVIEWER_ROLE,
+                    findings,
+                    """
+                    Find:
+                    1. Security vulnerabilities
+                    2. Input validation issues
+                    3. Authentication issues
+                    
+                    """ + outputFormat(),
+                    code
+            );
+               
 
-                Find:
-                1. Security vulnerabilities
-                2. Input validation issues
-                3. Authentication issues
-                Previous Findings: 
-                %s
-                %s
-                
-                Code:
-                %s
-                """.formatted(findings, outputFormat(), code);
 
-            case PERFORMANCE_REVIEW -> """
-                You are a senior performance engineer.
+            case PERFORMANCE_REVIEW -> buildBasePrompt(
+                    PERFORMANCE_REVIEWER_ROLE,
+                    findings,
+                    """
+                    Analyze the code for performance issues.
+                    
+                    Provide a detailed report including:
+                    
+                    1. Performance bottlenecks
+                    2. Memory issues
+                    3. Optimization opportunities
+                    
+                    """ + outputFormat(),
+                    code);
 
-                Find:
-                1. Performance bottlenecks
-                2. Memory issues
-                3. Optimization opportunities
-                
-                Previous Findings: 
-                %s
-                %s
-                Code:
-                %s
-                """.formatted(findings, outputFormat(), code);
         };
     }
     private String outputFormat() {
-        return """
-    Return ONLY valid JSON.
+        return JSON_SCHEMA;
+    }
 
-    {
-      "riskLevel":"LOW|MEDIUM|HIGH",
-      "issues":[
-        "issue1"
-      ],
-      "recommendations":[
-        "recommendation1"
-      ]
-    }
-    """;
-    }
 
     private String previousFindings(
             ConversationContext context) {
