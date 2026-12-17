@@ -24,6 +24,10 @@ public class ClaudeService {
 
     private final DesignDocumentService designDocumentService;
 
+    private final JiraSearchService jiraSearchService;
+
+    private final CodeRepositoryService codeRepositoryService;
+
     private final ObjectMapper objectMapper;
 
     @Value("${anthropic.api.key}")
@@ -53,10 +57,12 @@ public class ClaudeService {
     private static final String PERFORMANCE_REVIEWER_ROLE =
             "You are a senior performance engineer.";
 
-    public ClaudeService(RestClient restClient, ToolDefinitionService toolDefinitionService, DesignDocumentService designDocumentService, ObjectMapper objectMapper) {
+    public ClaudeService(RestClient restClient, ToolDefinitionService toolDefinitionService, DesignDocumentService designDocumentService, JiraSearchService jiraSearchService, CodeRepositoryService codeRepositoryService, ObjectMapper objectMapper) {
         this.restClient = restClient;
         this.toolDefinitionService = toolDefinitionService;
         this.designDocumentService = designDocumentService;
+        this.jiraSearchService = jiraSearchService;
+        this.codeRepositoryService = codeRepositoryService;
         this.objectMapper = objectMapper;
     }
 
@@ -95,19 +101,41 @@ public class ClaudeService {
                     continue;
                 }
 
-                if ("search_design_document".equals(content.getName())) {
+                String result;
 
-                    String topic = (String) content.getInput().get("topic");
+                switch (content.getName()) {
 
-                    String result =
-                            designDocumentService.searchDesignDocument(topic);
+                    case "search_design_document" -> {
+                        String topic = (String) content.getInput().get("topic");
 
-                    toolResults.add(Map.of(
-                            "type", "tool_result",
-                            "tool_use_id", content.getId(),
-                            "content", result
-                    ));
+                        result = designDocumentService.searchDesignDocument(topic);
+                    }
+
+                    case "search_jira_issue" -> {
+                        String issueKey = (String) content.getInput().get("issueKey");
+
+                        result = jiraSearchService.searchJiraIssue(issueKey);
+                    }
+
+                    case "search_code_repository" -> {
+                        String className = (String) content.getInput().get("className");
+
+                        result = codeRepositoryService.searchCodeRepository(className);
+                    }
+
+                    default -> {
+                        result = "Unknown tool: " + content.getName();
+                    }
                 }
+
+                System.out.println("Tool Selected: " + content.getName());
+                System.out.println("Tool Result: " + result);
+
+                toolResults.add(Map.of(
+                        "type", "tool_result",
+                        "tool_use_id", content.getId(),
+                        "content", result
+                ));
             }
 
             System.out.println("Tool Results: " + toolResults);
