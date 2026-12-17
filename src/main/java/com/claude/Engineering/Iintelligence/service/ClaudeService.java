@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,6 +19,10 @@ import java.util.Objects;
 public class ClaudeService {
 
     private final RestClient restClient;
+
+    private final ToolDefinitionService toolDefinitionService;
+
+    private final DesignDocumentService designDocumentService;
 
     private final ObjectMapper objectMapper;
 
@@ -48,8 +53,10 @@ public class ClaudeService {
     private static final String PERFORMANCE_REVIEWER_ROLE =
             "You are a senior performance engineer.";
 
-    public ClaudeService(RestClient restClient, ObjectMapper objectMapper) {
+    public ClaudeService(RestClient restClient, ToolDefinitionService toolDefinitionService, DesignDocumentService designDocumentService, ObjectMapper objectMapper) {
         this.restClient = restClient;
+        this.toolDefinitionService = toolDefinitionService;
+        this.designDocumentService = designDocumentService;
         this.objectMapper = objectMapper;
     }
 
@@ -61,6 +68,7 @@ public class ClaudeService {
         String prompt = buildPrompt(code, type, context);
         Map<String, Object> requestBody = Map.of(
                 "model", "claude-sonnet-5-5",
+                "tools", toolDefinitionService.getTools(),
                 "max_tokens", 2000,
                 "messages", List.of(
                         Map.of(
@@ -69,7 +77,7 @@ public class ClaudeService {
                         )
                 )
         );
-        ClaudeResponse claudeResponse = restClient.post()
+        ClaudeResponse response = restClient.post()
                 .uri(baseUrl + "/v1/messages")
                 .header("x-api-key", apiKey)
                 .header("anthropic-version", "2023-06-01")
@@ -77,12 +85,105 @@ public class ClaudeService {
                 .body(requestBody)
                 .retrieve()
                 .body(ClaudeResponse.class);
-        String jsonResponse = claudeResponse.getContent()
+        if ("tool_use".equals(response.getStopReason())) {
+
+            List<Map<String, Object>> toolResults = new ArrayList<>();
+
+            for (ClaudeResponse.Content content : response.getContent()) {
+
+                if (!"tool_use".equals(content.getType())) {
+                    continue;
+                }
+
+                if ("search_design_document".equals(content.getName())) {
+
+                    String topic = (String) content.getInput().get("topic");
+
+                    String result =
+                            designDocumentService.searchDesignDocument(topic);
+
+                    toolResults.add(Map.of(
+                            "type", "tool_result",
+                            "tool_use_id", content.getId(),
+                            "content", result
+                    ));
+                }
+            }
+
+            System.out.println("Tool Results: " + toolResults);
+
+            List<Map<String, Object>> assistantContent = new ArrayList<>();
+
+            for (ClaudeResponse.Content content : response.getContent()) {
+
+                if ("tool_use".equals(content.getType())) {
+                    assistantContent.add(Map.of(
+                            "type", "tool_use",
+                            "id", content.getId(),
+                            "name", content.getName(),
+                            "input", content.getInput()
+                    ));
+                } else if ("text".equals(content.getType())) {
+                    assistantContent.add(Map.of(
+                            "type", "text",
+                            "text", content.getText()
+                    ));
+                }
+            }
+
+            List<Map<String, Object>> messages = List.of(
+                    Map.of(
+                            "role", "user",
+                            "content", prompt
+                    ),
+                    Map.of(
+                            "role", "assistant",
+                            "content", assistantContent
+                    ),
+                    Map.of(
+                            "role", "user",
+                            "content", toolResults
+                    )
+            );
+
+            Map<String, Object> nextRequest = Map.of(
+                    "model", "claude-sonnet-5-5",
+                    "max_tokens", 2000,
+                    "tools", toolDefinitionService.getTools(),
+                    "messages", messages
+            );
+
+            response = restClient.post()
+                    .uri(baseUrl + "/v1/messages")
+                    .header("x-api-key", apiKey)
+                    .header("anthropic-version", "2023-06-01")
+                    .body(nextRequest)
+                    .retrieve()
+                    .body(ClaudeResponse.class);
+        }
+
+        String jsonResponse = response.getContent()
                 .stream()
                 .map(ClaudeResponse.Content::getText)
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse("No response received");
+
+        jsonResponse = jsonResponse.trim();
+
+        if (jsonResponse.startsWith("```json")) {
+            jsonResponse = jsonResponse.substring(7);
+        } else if (jsonResponse.startsWith("```")) {
+            jsonResponse = jsonResponse.substring(3);
+        }
+
+        if (jsonResponse.endsWith("```")) {
+            jsonResponse = jsonResponse.substring(
+                    0, jsonResponse.length() - 3
+            );
+        }
+
+        jsonResponse = jsonResponse.trim();
         try {
             return objectMapper.readValue(
                     jsonResponse,
