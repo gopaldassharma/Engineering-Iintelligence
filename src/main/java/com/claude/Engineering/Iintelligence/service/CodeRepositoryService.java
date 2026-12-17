@@ -6,7 +6,11 @@ import org.springframework.stereotype.Service;
 public class CodeRepositoryService {
 
     public String searchCodeRepository(String className) {
-
+        if (className == null || className.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Class name is required"
+            );
+        }
         return switch (className.toLowerCase()) {
 
             case "authservice" -> """

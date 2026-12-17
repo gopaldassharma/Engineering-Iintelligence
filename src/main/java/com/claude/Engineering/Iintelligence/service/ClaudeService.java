@@ -9,7 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
-
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +62,36 @@ public class ClaudeService {
     private static final String PERFORMANCE_REVIEWER_ROLE =
             "You are a senior performance engineer.";
 
+    private static final Map<String, Object> REVIEW_OUTPUT_CONFIG =
+            Map.of(
+                    "format", Map.of(
+                            "type", "json_schema",
+                            "schema", Map.of(
+                                    "type", "object",
+                                    "properties", Map.of(
+                                            "riskLevel", Map.of(
+                                                    "type", "string",
+                                                    "enum", List.of("LOW", "MEDIUM", "HIGH")
+                                            ),
+                                            "issues", Map.of(
+                                                    "type", "array",
+                                                    "items", Map.of("type", "string")
+                                            ),
+                                            "recommendations", Map.of(
+                                                    "type", "array",
+                                                    "items", Map.of("type", "string")
+                                            )
+                                    ),
+                                    "required", List.of(
+                                            "riskLevel",
+                                            "issues",
+                                            "recommendations"
+                                    ),
+                                    "additionalProperties", false
+                            )
+                    )
+            );
+
     public ClaudeService(RestClient restClient, ToolDefinitionService toolDefinitionService, DesignDocumentService designDocumentService, JiraSearchService jiraSearchService, CodeRepositoryService codeRepositoryService, ObjectMapper objectMapper) {
         this.restClient = restClient;
         this.toolDefinitionService = toolDefinitionService;
@@ -75,61 +105,138 @@ public class ClaudeService {
         return "Claude service ready";
     }
 
-    public CodeReviewResult analyzeCode(String code, AnalysisType type,  ConversationContext context) throws JsonProcessingException {
+    public CodeReviewResult analyzeCode(
+            String code,
+            AnalysisType type,
+            ConversationContext context) throws JsonProcessingException {
+
         String prompt = buildPrompt(code, type, context);
-        Map<String, Object> requestBody = Map.of(
-                "model", "claude-sonnet-5-5",
-                "tools", toolDefinitionService.getTools(),
-                "max_tokens", 2000,
-                "messages", List.of(
-                        Map.of(
-                                "role", "user",
-                                "content", prompt
-                        )
-                )
-        );
-        ClaudeResponse response = restClient.post()
-                .uri(baseUrl + "/v1/messages")
-                .header("x-api-key", apiKey)
-                .header("anthropic-version", "2023-06-01")
-                .header("content-type", "application/json")
-                .body(requestBody)
-                .retrieve()
-                .body(ClaudeResponse.class);
-        if ("tool_use".equals(response.getStopReason())) {
+
+        List<Map<String, Object>> messages = new ArrayList<>();
+
+        messages.add(Map.of(
+                "role", "user",
+                "content", prompt
+        ));
+
+        final int maxToolRounds = 5;
+
+        for (int round = 0; round <= maxToolRounds; round++) {
+
+            Map<String, Object> requestBody = Map.of(
+                    "model", "claude-sonnet-5-5",
+                    "max_tokens", 2000,
+                    "tools", toolDefinitionService.getTools(),
+                    "messages", messages,
+                    "output_config", REVIEW_OUTPUT_CONFIG
+            );
+
+            JsonNode response = restClient.post()
+                    .uri(baseUrl + "/v1/messages")
+                    .header("x-api-key", apiKey)
+                    .header("anthropic-version", "2023-06-01")
+                    .header("content-type", "application/json")
+                    .body(requestBody)
+                    .retrieve()
+                    .body(JsonNode.class);
+
+            if (response == null) {
+                throw new IllegalStateException("Empty Claude API response");
+            }
+
+            String stopReason = response.path("stop_reason").asText();
+
+            System.out.println("Round: " + round);
+            System.out.println("Stop Reason: " + stopReason);
+
+            JsonNode contentBlocks = response.path("content");
+
+            // Claude finished generating its response
+            if ("end_turn".equals(stopReason)) {
+
+                String jsonResponse = null;
+
+                for (JsonNode block : contentBlocks) {
+                    if ("text".equals(block.path("type").asText())) {
+                        jsonResponse = block.path("text").asText();
+                        break;
+                    }
+                }
+
+                if (jsonResponse == null || jsonResponse.isBlank()) {
+                    throw new IllegalStateException(
+                            "Claude returned no final text response"
+                    );
+                }
+
+                jsonResponse = jsonResponse.trim();
+
+                if (jsonResponse.startsWith("```json")) {
+                    jsonResponse = jsonResponse.substring(7);
+                } else if (jsonResponse.startsWith("```")) {
+                    jsonResponse = jsonResponse.substring(3);
+                }
+
+                if (jsonResponse.endsWith("```")) {
+                    jsonResponse = jsonResponse.substring(
+                            0, jsonResponse.length() - 3
+                    );
+                }
+
+                return objectMapper.readValue(
+                        jsonResponse.trim(),
+                        CodeReviewResult.class
+                );
+            }
+
+            if (!"tool_use".equals(stopReason)) {
+                throw new IllegalStateException(
+                        "Unexpected Claude stop reason: " + stopReason
+                );
+            }
+
+            if (round == maxToolRounds) {
+                throw new IllegalStateException(
+                        "Maximum tool execution rounds exceeded"
+                );
+            }
 
             List<Map<String, Object>> toolResults = new ArrayList<>();
 
-            for (ClaudeResponse.Content content : response.getContent()) {
+            for (JsonNode block : contentBlocks) {
 
-                if (!"tool_use".equals(content.getType())) {
+                if (!"tool_use".equals(block.path("type").asText())) {
                     continue;
                 }
+
+                String toolName = block.path("name").asText();
+                String toolId = block.path("id").asText();
+                JsonNode input = block.path("input");
 
                 String result;
                 boolean isError = false;
 
                 try {
 
-                    result = switch (content.getName()) {
+                    result = switch (toolName) {
 
                         case "search_design_document" ->
                                 designDocumentService.searchDesignDocument(
-                                        (String) content.getInput().get("topic")
+                                        input.path("topic").asText(null)
                                 );
 
                         case "search_jira_issue" ->
                                 jiraSearchService.searchJiraIssue(
-                                        (String) content.getInput().get("issueKey")
+                                        input.path("issueKey").asText(null)
                                 );
 
                         case "search_code_repository" ->
                                 codeRepositoryService.searchCodeRepository(
-                                        (String) content.getInput().get("className")
+                                        input.path("className").asText(null)
                                 );
 
                         default -> throw new IllegalArgumentException(
-                                "Unknown tool: " + content.getName()
+                                "Unknown tool: " + toolName
                         );
                     };
 
@@ -141,107 +248,40 @@ public class ClaudeService {
                 } catch (Exception e) {
 
                     isError = true;
-                    result = "Tool execution failed. Please retry or continue without this information.";
+                    result = "Tool execution failed. Continue without this information.";
                 }
 
                 toolResults.add(Map.of(
                         "type", "tool_result",
-                        "tool_use_id", content.getId(),
+                        "tool_use_id", toolId,
                         "content", result,
                         "is_error", isError
                 ));
 
-                System.out.println("Tool: " + content.getName());
+                System.out.println("Tool Selected: " + toolName);
                 System.out.println("Tool Error: " + isError);
             }
 
-            System.out.println("Tool Results: " + toolResults);
-
-            List<Map<String, Object>> assistantContent = new ArrayList<>();
-
-            for (ClaudeResponse.Content content : response.getContent()) {
-
-                if ("tool_use".equals(content.getType())) {
-                    assistantContent.add(Map.of(
-                            "type", "tool_use",
-                            "id", content.getId(),
-                            "name", content.getName(),
-                            "input", content.getInput()
-                    ));
-                } else if ("text".equals(content.getType())) {
-                    assistantContent.add(Map.of(
-                            "type", "text",
-                            "text", content.getText()
-                    ));
-                }
-            }
-
-            List<Map<String, Object>> messages = List.of(
-                    Map.of(
-                            "role", "user",
-                            "content", prompt
-                    ),
-                    Map.of(
-                            "role", "assistant",
-                            "content", assistantContent
-                    ),
-                    Map.of(
-                            "role", "user",
-                            "content", toolResults
+            // Preserve all assistant content blocks, including tool calls.
+            // This avoids losing additional content such as thinking blocks.
+            messages.add(Map.of(
+                    "role", "assistant",
+                    "content", objectMapper.convertValue(
+                            contentBlocks,
+                            Object.class
                     )
-            );
+            ));
 
-            Map<String, Object> nextRequest = Map.of(
-                    "model", "claude-sonnet-5-5",
-                    "max_tokens", 2000,
-                    "tools", toolDefinitionService.getTools(),
-                    "messages", messages
-            );
-
-            response = restClient.post()
-                    .uri(baseUrl + "/v1/messages")
-                    .header("x-api-key", apiKey)
-                    .header("anthropic-version", "2023-06-01")
-                    .body(nextRequest)
-                    .retrieve()
-                    .body(ClaudeResponse.class);
+            messages.add(Map.of(
+                    "role", "user",
+                    "content", toolResults
+            ));
         }
 
-        String jsonResponse = response.getContent()
-                .stream()
-                .map(ClaudeResponse.Content::getText)
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse("No response received");
-
-        jsonResponse = jsonResponse.trim();
-
-        if (jsonResponse.startsWith("```json")) {
-            jsonResponse = jsonResponse.substring(7);
-        } else if (jsonResponse.startsWith("```")) {
-            jsonResponse = jsonResponse.substring(3);
-        }
-
-        if (jsonResponse.endsWith("```")) {
-            jsonResponse = jsonResponse.substring(
-                    0, jsonResponse.length() - 3
-            );
-        }
-
-        jsonResponse = jsonResponse.trim();
-        try {
-            return objectMapper.readValue(
-                    jsonResponse,
-                    CodeReviewResult.class
-            );
-        } catch (Exception e) {
-            throw new RuntimeException(
-                    "Failed to parse Claude JSON: " + jsonResponse,
-                    e
-            );
-        }
+        throw new IllegalStateException(
+                "Claude did not complete within the configured limit"
+        );
     }
-
     private String buildBasePrompt(
             String role,
             String findings,
