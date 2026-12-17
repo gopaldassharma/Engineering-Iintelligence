@@ -6,7 +6,17 @@ import org.springframework.stereotype.Service;
 public class JiraSearchService {
 
     public String searchJiraIssue(String issueKey) {
+        if (issueKey == null || issueKey.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Jira issue key cannot be null or empty"
+            );
+        }
 
+        if (!issueKey.matches("ENG-\\d+")) {
+            throw new IllegalArgumentException(
+                    "Invalid Jira issue key format: " + issueKey
+            );
+        }
         return switch (issueKey.toUpperCase()) {
 
             case "ENG-101" -> """

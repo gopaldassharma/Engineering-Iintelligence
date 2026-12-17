@@ -37,6 +37,11 @@ public class ClaudeService {
     private String baseUrl;
 
     private static final String JSON_SCHEMA = """
+          If a tool returns an error:
+        - Do not invent missing tool data.
+        - Continue analyzing the supplied code when possible.
+        - Clearly state that external verification was unavailable.
+        - Do not present unverified findings as confirmed by a tool.
         Return ONLY valid JSON.
         
         {
@@ -102,40 +107,52 @@ public class ClaudeService {
                 }
 
                 String result;
+                boolean isError = false;
 
-                switch (content.getName()) {
+                try {
 
-                    case "search_design_document" -> {
-                        String topic = (String) content.getInput().get("topic");
+                    result = switch (content.getName()) {
 
-                        result = designDocumentService.searchDesignDocument(topic);
-                    }
+                        case "search_design_document" ->
+                                designDocumentService.searchDesignDocument(
+                                        (String) content.getInput().get("topic")
+                                );
 
-                    case "search_jira_issue" -> {
-                        String issueKey = (String) content.getInput().get("issueKey");
+                        case "search_jira_issue" ->
+                                jiraSearchService.searchJiraIssue(
+                                        (String) content.getInput().get("issueKey")
+                                );
 
-                        result = jiraSearchService.searchJiraIssue(issueKey);
-                    }
+                        case "search_code_repository" ->
+                                codeRepositoryService.searchCodeRepository(
+                                        (String) content.getInput().get("className")
+                                );
 
-                    case "search_code_repository" -> {
-                        String className = (String) content.getInput().get("className");
+                        default -> throw new IllegalArgumentException(
+                                "Unknown tool: " + content.getName()
+                        );
+                    };
 
-                        result = codeRepositoryService.searchCodeRepository(className);
-                    }
+                } catch (IllegalArgumentException e) {
 
-                    default -> {
-                        result = "Unknown tool: " + content.getName();
-                    }
+                    isError = true;
+                    result = "Invalid tool request: " + e.getMessage();
+
+                } catch (Exception e) {
+
+                    isError = true;
+                    result = "Tool execution failed. Please retry or continue without this information.";
                 }
-
-                System.out.println("Tool Selected: " + content.getName());
-                System.out.println("Tool Result: " + result);
 
                 toolResults.add(Map.of(
                         "type", "tool_result",
                         "tool_use_id", content.getId(),
-                        "content", result
+                        "content", result,
+                        "is_error", isError
                 ));
+
+                System.out.println("Tool: " + content.getName());
+                System.out.println("Tool Error: " + isError);
             }
 
             System.out.println("Tool Results: " + toolResults);
