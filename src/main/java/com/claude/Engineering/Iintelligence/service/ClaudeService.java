@@ -6,6 +6,7 @@ import com.claude.Engineering.Iintelligence.dto.CodeReviewResult;
 import com.claude.Engineering.Iintelligence.dto.ConversationContext;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -14,6 +15,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
 
 @Service
 public class ClaudeService {
@@ -29,6 +32,10 @@ public class ClaudeService {
     private final CodeRepositoryService codeRepositoryService;
 
     private final ObjectMapper objectMapper;
+
+    private final SyncMcpToolCallbackProvider mcpTools;
+
+    private final List<McpSyncClient> mcpClients;
 
     @Value("${anthropic.api.key}")
     private String apiKey;
@@ -92,13 +99,15 @@ public class ClaudeService {
                     )
             );
 
-    public ClaudeService(RestClient restClient, ToolDefinitionService toolDefinitionService, DesignDocumentService designDocumentService, JiraSearchService jiraSearchService, CodeRepositoryService codeRepositoryService, ObjectMapper objectMapper) {
+    public ClaudeService(RestClient restClient, ToolDefinitionService toolDefinitionService, DesignDocumentService designDocumentService, JiraSearchService jiraSearchService, CodeRepositoryService codeRepositoryService, ObjectMapper objectMapper, SyncMcpToolCallbackProvider mcpTools, List<McpSyncClient> mcpClients) {
         this.restClient = restClient;
         this.toolDefinitionService = toolDefinitionService;
         this.designDocumentService = designDocumentService;
         this.jiraSearchService = jiraSearchService;
         this.codeRepositoryService = codeRepositoryService;
         this.objectMapper = objectMapper;
+        this.mcpTools = mcpTools;
+        this.mcpClients = mcpClients;
     }
 
     public String testConnection() {
@@ -111,6 +120,10 @@ public class ClaudeService {
             ConversationContext context) throws JsonProcessingException {
 
         String prompt = buildPrompt(code, type, context);
+
+        if (type == AnalysisType.SECURITY_REVIEW) {
+            prompt = getMcpSecurityContext() + "\n" + prompt;
+        }
 
         List<Map<String, Object>> messages = new ArrayList<>();
 
@@ -225,10 +238,20 @@ public class ClaudeService {
                                         input.path("topic").asText(null)
                                 );
 
-                        case "search_jira_issue" ->
-                                jiraSearchService.searchJiraIssue(
-                                        input.path("issueKey").asText(null)
-                                );
+                        case "search_jira_issue" -> {
+
+                            var jiraTool = java.util.Arrays.stream(
+                                            mcpTools.getToolCallbacks()
+                                    )
+                                    .filter(tool -> tool.getToolDefinition()
+                                            .name().equals("search_jira_issue"))
+                                    .findFirst()
+                                    .orElseThrow(() -> new IllegalStateException(
+                                            "Jira MCP tool not available"
+                                    ));
+
+                            yield jiraTool.call(input.toString());
+                        }
 
                         case "search_code_repository" ->
                                 codeRepositoryService.searchCodeRepository(
@@ -388,5 +411,54 @@ public class ClaudeService {
                 "\n",
                 context.getPreviousFindings()
         );
+    }
+
+    private String getMcpSecurityContext() {
+
+        if (mcpClients.size() != 1) {
+            throw new IllegalStateException(
+                    "Expected exactly one MCP server connection"
+            );
+        }
+
+        McpSyncClient client = mcpClients.get(0);
+
+        var resource = client.readResource(
+                new McpSchema.ReadResourceRequest(
+                        "architecture://authentication"
+                )
+        );
+
+        StringBuilder architecture = new StringBuilder();
+
+        for (var content : resource.contents()) {
+            if (content instanceof McpSchema.TextResourceContents text) {
+                architecture.append(text.text()).append("\n");
+            }
+        }
+
+        var prompt = client.getPrompt(
+                new McpSchema.GetPromptRequest(
+                        "security-review",
+                        Map.of("serviceName", "Java service under review")
+                )
+        );
+
+        StringBuilder instructions = new StringBuilder();
+
+        for (var message : prompt.messages()) {
+            if (message.content() instanceof McpSchema.TextContent text) {
+                instructions.append(text.text()).append("\n");
+            }
+        }
+        System.out.println("MCP Resource Retrieved: " + !architecture.isEmpty());
+        System.out.println("MCP Prompt Retrieved: " + !instructions.isEmpty());
+        return """
+            MCP Security Review Instructions:
+            %s
+
+            MCP Architecture Reference:
+            %s
+            """.formatted(instructions, architecture);
     }
 }

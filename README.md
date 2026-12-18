@@ -156,3 +156,19 @@ Current Capabilities:
 - Three custom tools
 - Multi-round tool calling
 - Tool error handling
+
+Day 11: COMPLETE
+
+Topic:
+MCP Fundamentals
+
+Implementation:
+Theory and architecture exercises
+
+Exam Focus:
+✓ MCP Architecture
+✓ Tools vs Resources vs Prompts
+✓ MCP Transports
+✓ Tool Discovery
+✓ Reusable Integrations
+

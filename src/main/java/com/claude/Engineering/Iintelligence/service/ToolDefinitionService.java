@@ -3,11 +3,24 @@ package com.claude.Engineering.Iintelligence.service;
 import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 
 @Service
 public class ToolDefinitionService {
 
-    public List<Map<String, Object>> getTools() {
+    private final SyncMcpToolCallbackProvider mcpTools;
+    private final ObjectMapper objectMapper;
+
+    public ToolDefinitionService(
+            SyncMcpToolCallbackProvider mcpTools,
+            ObjectMapper objectMapper) {
+        this.mcpTools = mcpTools;
+        this.objectMapper = objectMapper;
+    }
+
+    public List<Map<String, Object>> getTools() throws JsonProcessingException {
 
         Map<String, Object> designTool = Map.of(
                 "name", "search_design_document",
@@ -24,18 +37,24 @@ public class ToolDefinitionService {
                 )
         );
 
+        var jiraCallback = java.util.Arrays.stream(
+                        mcpTools.getToolCallbacks()
+                )
+                .filter(tool -> tool.getToolDefinition()
+                        .name().equals("search_jira_issue"))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(
+                        "Jira MCP tool not discovered"
+                ));
+
+        var definition = jiraCallback.getToolDefinition();
+
         Map<String, Object> jiraTool = Map.of(
-                "name", "search_jira_issue",
-                "description", "Retrieve details of a Jira issue using its issue key, such as ENG-101.",
-                "input_schema", Map.of(
-                        "type", "object",
-                        "properties", Map.of(
-                                "issueKey", Map.of(
-                                        "type", "string",
-                                        "description", "Jira issue key, e.g. ENG-101"
-                                )
-                        ),
-                        "required", List.of("issueKey")
+                "name", definition.name(),
+                "description", definition.description(),
+                "input_schema", objectMapper.readValue(
+                        definition.inputSchema(),
+                        Map.class
                 )
         );
 
