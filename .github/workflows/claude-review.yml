@@ -1,0 +1,39 @@
+name: Claude Java Security Review
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Claude Security Review
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            Review the Java source files under src/main/java.
+
+            Identify:
+            1. Security vulnerabilities
+            2. Hardcoded credentials
+            3. Missing input validation
+            4. Authentication and authorization weaknesses
+
+            Provide findings with affected classes,
+            severity, and recommendations.
+
+            Do not modify files.
+            Do not commit or push changes.
+
+          claude_args: |
+            --max-turns 8
+            --allowedTools Read,Glob,Grep
